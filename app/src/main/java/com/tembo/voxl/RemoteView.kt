@@ -49,8 +49,8 @@ class RemoteView(context: Context, host: Host, private val onAuthFailed: () -> U
 
     // Read by the Compose chrome.
     var status by mutableStateOf<String?>("Connecting…")
-    var displays by mutableIntStateOf(1)
-    var display by mutableIntStateOf(0)
+    var displays by mutableStateOf(emptyList<RemoteDisplay>())
+    var display by mutableLongStateOf(0)
     /** Set when the host can stream single windows (window mode). */
     var windowScale by mutableStateOf<Double?>(null)
     /** The host window streamed, 0: the whole desktop. */
@@ -75,8 +75,8 @@ class RemoteView(context: Context, host: Host, private val onAuthFailed: () -> U
         }
     private var resizeScale: Double? = null
     private var lastSz = ""
-    private val ownSize = HashMap<Int, String>() // display -> its size before we resized it
-    private val resized = HashSet<Int>()          // displays this view changed
+    private val ownSize = HashMap<Long, String>() // display -> its size before we resized it
+    private val resized = HashSet<Long>()          // displays this view changed
     private var zoom = 1f
     private var offX = 0f; private var offY = 0f
     private var tx = 0f; private var ty = 0f       // desk position on screen, from layoutDesk()
@@ -117,7 +117,7 @@ class RemoteView(context: Context, host: Host, private val onAuthFailed: () -> U
 
     // MARK: Session.Listener
 
-    override fun onHello(width: Int, height: Int, stripes: List<Stripe>, resizeScale: Double?, displays: Int, display: Int,
+    override fun onHello(width: Int, height: Int, stripes: List<Stripe>, resizeScale: Double?, displays: List<RemoteDisplay>, display: Long,
                          windowScale: Double?, window: Long) {
         this.displays = displays; this.display = display
         this.windowScale = windowScale

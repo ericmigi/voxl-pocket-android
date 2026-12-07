@@ -347,12 +347,12 @@ private fun Chrome(remote: RemoteView, onBack: () -> Unit) {
         if (remote.windowScale != null) {
             ChromeButton(if (remote.window != 0L) "▣" else "❐", "Windows") { if (remote.askWindows()) windowPicker = true }
         }
-        if (remote.displays > 1 && remote.window == 0L) Box {
+        if (remote.displays.size > 1 && remote.window == 0L) Box {
             ChromeButton("⧉", "Display") { displayMenu = true }
             DropdownMenu(displayMenu, { displayMenu = false }) {
-                for (i in 0 until remote.displays) DropdownMenuItem(
-                    text = { Text((if (i == remote.display) "✓ " else "") + if (i == 0) "Display 1 (main)" else "Display ${i + 1}") },
-                    onClick = { displayMenu = false; if (i != remote.display) remote.session.send("dp,$i") },
+                for (d in remote.displays) DropdownMenuItem(
+                    text = { Text((if (d.id == remote.display) "✓ " else "") + d.name) },
+                    onClick = { displayMenu = false; if (d.id != remote.display) remote.session.send("ds,${d.id}") },
                 )
             }
         }

@@ -124,15 +124,18 @@ class Stripe(val y: Int, val height: Int, val width: Int) {
 
 /** WebSocket connection to the voxl host. Listener calls arrive on the main thread. */
 /** A window the host can stream on its own (window mode). */
+/** A display the host can stream (`displays.available` in the hello). */
+class RemoteDisplay(val id: Long, val name: String)
+
 class RemoteWindow(val id: Long, val app: String, val title: String, val thumb: Bitmap?)
 
 class Session(private val ctx: Context, val host: Host, private val listener: Listener) {
     interface Listener {
         /**
-         * `displays`/`display`: how many displays the host can stream and which one this is.
+         * `displays`/`display`: the displays the host can stream and the id of the one shown.
          * `windowScale`: set when the host can stream single windows; `window`: the one streamed (0: none).
          */
-        fun onHello(width: Int, height: Int, stripes: List<Stripe>, resizeScale: Double?, displays: Int, display: Int,
+        fun onHello(width: Int, height: Int, stripes: List<Stripe>, resizeScale: Double?, displays: List<RemoteDisplay>, display: Long,
                     windowScale: Double?, window: Long)
         /** The host's windows, answering `wl`. */
         fun onWindows(list: List<RemoteWindow>, current: Long)
@@ -145,6 +148,8 @@ class Session(private val ctx: Context, val host: Host, private val listener: Li
     private val main = Handler(Looper.getMainLooper())
     @Volatile private var ws: WebSocket? = null
     @Volatile var connected = false; private set
+    /** This connection got its hello (a `close` before it means the host turned us away). */
+    @Volatile private var greeted = false
     @Volatile private var stripes: List<Stripe> = emptyList()
     private val pending = ConcurrentHashMap<Int, Int>() // frame id -> parts still to arrive
     private var lastKeyRequest = 0L
@@ -224,6 +229,7 @@ class Session(private val ctx: Context, val host: Host, private val listener: Li
     fun send(s: String): Boolean = connected && ws?.send(s) == true
 
     private fun dropped(retry: Boolean) {
+        greeted = false
         ws = null
         connected = false
         pending.clear()
@@ -274,6 +280,7 @@ class Session(private val ctx: Context, val host: Host, private val listener: Li
         val j = runCatching { JSONObject(s) }.getOrNull() ?: return
         when (j.optString("t")) {
             "hello" -> {
+                greeted = true
                 val w = j.optInt("w"); val h = j.optInt("h")
                 val bands = j.optJSONArray("stripes")
                 val next = if (bands == null || bands.length() == 0) listOf(Stripe(0, h, w)) else
@@ -282,7 +289,12 @@ class Session(private val ctx: Context, val host: Host, private val listener: Li
                 stripes = next
                 pending.clear()
                 val scale = j.optJSONObject("resize")?.optDouble("scale")?.takeIf { !it.isNaN() }
-                val displays = j.optInt("displays", 1); val display = j.optInt("display", 0)
+                val ds = j.optJSONObject("displays")
+                val list = ds?.optJSONArray("available")
+                val displays = List(list?.length() ?: 0) { list!!.optJSONObject(it) }
+                    .filter { it != null && it.opt("id") is Number }
+                    .map { RemoteDisplay(it!!.getLong("id"), it.optString("name").takeIf { n -> n.isNotEmpty() && n != "null" } ?: "Display") }
+                val display = ds?.optLong("selected", 0) ?: 0
                 val windowScale = j.optJSONObject("windows")?.optDouble("scale")?.takeIf { !it.isNaN() }
                 val window = j.optLong("window", 0)
                 main.post {
@@ -314,9 +326,16 @@ class Session(private val ctx: Context, val host: Host, private val listener: Li
                     clipboard.setPrimaryClip(fromHost(ClipData.newPlainText("voxl", d)))
                 }
             }
+            // The host switched display: connect again for its new geometry.
+            // Before the hello it's a refusal: stop instead of knocking again every second.
             "close" -> post(sock) {
-                stop()
-                listener.onState("Closed by host. Tap to reconnect.")
+                if (greeted) {
+                    ws?.cancel()
+                    dropped(retry = true)
+                } else {
+                    stop()
+                    listener.onState("Closed by host. Tap to reconnect.")
+                }
             }
         }
     }
