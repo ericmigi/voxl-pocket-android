@@ -24,6 +24,15 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.boundsInParent
+import kotlin.math.roundToInt
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.text.KeyboardActions
@@ -271,7 +280,7 @@ private fun RemoteScreen(host: Host, onBack: () -> Unit) {
                 modifier = Modifier.align(Alignment.Center).clickable { if (!remote.session.connected) remote.session.start() },
             )
         }
-        Chrome(remote, onBack, Modifier.align(Alignment.TopEnd))
+        Chrome(remote, onBack)
         if (!askPassword) KeyBar(remote, Modifier.align(Alignment.BottomCenter))
     }
 
@@ -289,12 +298,46 @@ private fun ChromeButton(glyph: String, label: String, onClick: () -> Unit) = Bo
     contentAlignment = Alignment.Center,
 ) { Text(glyph, color = Color.White, fontSize = 18.sp) }
 
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-private fun Chrome(remote: RemoteView, onBack: () -> Unit, modifier: Modifier) {
+private fun Chrome(remote: RemoteView, onBack: () -> Unit) {
     var displayMenu by remember { mutableStateOf(false) }
     var sizeMenu by remember { mutableStateOf(false) }
     var textSize by remember { mutableIntStateOf(remote.textSize) }
-    Row(modifier.safeDrawingPadding().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+    // Collapsed to one button that can be dragged; it snaps to the nearest corner
+    // (0 top left, 1 top right, 2 bottom left, 3 bottom right). Both are remembered.
+    val prefs = LocalContext.current.getSharedPreferences("chrome", android.content.Context.MODE_PRIVATE)
+    var collapsed by remember { mutableStateOf(prefs.getBoolean("collapsed", false)) }
+    var corner by remember { mutableIntStateOf(prefs.getInt("corner", 1)) }
+    var drag by remember { mutableStateOf(Offset.Zero) }
+    var area by remember { mutableStateOf(IntSize.Zero) }
+    var center by remember { mutableStateOf(Offset.Zero) }
+    val align = listOf(Alignment.TopStart, Alignment.TopEnd, Alignment.BottomStart, Alignment.BottomEnd)[corner]
+    val keyBar = corner >= 2 && WindowInsets.isImeVisible // bottom corners sit above the key bar
+    Box(
+        Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(12.dp)
+            .padding(bottom = if (keyBar) 52.dp else 0.dp).onSizeChanged { area = it },
+    ) {
+    if (collapsed) {
+        Box(
+            Modifier.align(align).offset { IntOffset(drag.x.roundToInt(), drag.y.roundToInt()) }
+                .onGloballyPositioned { center = it.boundsInParent().center }
+                .pointerInput(Unit) {
+                    detectDragGestures(
+                        onDrag = { change, d -> change.consume(); drag += d },
+                        onDragEnd = {
+                            corner = (if (center.x < area.width / 2f) 0 else 1) + (if (center.y < area.height / 2f) 0 else 2)
+                            drag = Offset.Zero
+                            prefs.edit().putInt("corner", corner).apply()
+                        },
+                    )
+                },
+        ) {
+            ChromeButton("⋯", "Show controls") { collapsed = false; prefs.edit().putBoolean("collapsed", false).apply() }
+        }
+        return@Box
+    }
+    Row(Modifier.align(align), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         ChromeButton("‹", "Hosts", onBack)
         if (remote.displays > 1) Box {
             ChromeButton("⧉", "Display") { displayMenu = true }
@@ -320,6 +363,8 @@ private fun Chrome(remote: RemoteView, onBack: () -> Unit, modifier: Modifier) {
         }
         ChromeButton("⌨", "Keyboard") { remote.toggleKeyboard(true) }
         ChromeButton(if (remote.trackpad) "▭" else "☝", if (remote.trackpad) "Trackpad mode" else "Touch mode") { remote.trackpad = !remote.trackpad }
+        ChromeButton("–", "Hide controls") { collapsed = true; prefs.edit().putBoolean("collapsed", true).apply() }
+    }
     }
 }
 
