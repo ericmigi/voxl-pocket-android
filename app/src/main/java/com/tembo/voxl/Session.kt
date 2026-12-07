@@ -123,10 +123,19 @@ class Stripe(val y: Int, val height: Int, val width: Int) {
 }
 
 /** WebSocket connection to the voxl host. Listener calls arrive on the main thread. */
+/** A window the host can stream on its own (window mode). */
+class RemoteWindow(val id: Long, val app: String, val title: String, val thumb: Bitmap?)
+
 class Session(private val ctx: Context, val host: Host, private val listener: Listener) {
     interface Listener {
-        /** `displays`/`display`: how many displays the host can stream and which one this is. */
-        fun onHello(width: Int, height: Int, stripes: List<Stripe>, resizeScale: Double?, displays: Int, display: Int)
+        /**
+         * `displays`/`display`: how many displays the host can stream and which one this is.
+         * `windowScale`: set when the host can stream single windows; `window`: the one streamed (0: none).
+         */
+        fun onHello(width: Int, height: Int, stripes: List<Stripe>, resizeScale: Double?, displays: Int, display: Int,
+                    windowScale: Double?, window: Long)
+        /** The host's windows, answering `wl`. */
+        fun onWindows(list: List<RemoteWindow>, current: Long)
         fun onCursor(image: Bitmap?, hotX: Int, hotY: Int)
         fun onState(text: String?)
         /** The host refused the saved password, which is now forgotten. */
@@ -274,13 +283,29 @@ class Session(private val ctx: Context, val host: Host, private val listener: Li
                 pending.clear()
                 val scale = j.optJSONObject("resize")?.optDouble("scale")?.takeIf { !it.isNaN() }
                 val displays = j.optInt("displays", 1); val display = j.optInt("display", 0)
+                val windowScale = j.optJSONObject("windows")?.optDouble("scale")?.takeIf { !it.isNaN() }
+                val window = j.optLong("window", 0)
                 main.post {
                     old.forEach { it.setSurface(null) }
                     if (sock !== ws) return@post
                     listener.onState(null)
-                    listener.onHello(w, h, next, scale, displays, display)
+                    listener.onHello(w, h, next, scale, displays, display, windowScale, window)
                     sendClipboard() // anything copied on the device while disconnected
                 }
+            }
+            "windows" -> {
+                val a = j.optJSONArray("list")
+                val list = List(a?.length() ?: 0) { i ->
+                    val w = a!!.getJSONObject(i)
+                    // "data:image/png;base64,..."
+                    val thumb = w.optString("thumb").substringAfter(",", "").takeIf { it.isNotEmpty() }?.let {
+                        val b = android.util.Base64.decode(it, android.util.Base64.DEFAULT)
+                        android.graphics.BitmapFactory.decodeByteArray(b, 0, b.size)
+                    }
+                    RemoteWindow(w.optLong("id"), w.optString("app"), w.optString("title"), thumb)
+                }
+                val current = j.optLong("window", 0)
+                post(sock) { listener.onWindows(list, current) }
             }
             "ping" -> j.opt("s")?.let { send("po,$it") }
             "clip" -> if (j.has("d")) {

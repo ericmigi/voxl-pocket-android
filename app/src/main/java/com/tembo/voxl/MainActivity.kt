@@ -24,6 +24,9 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.border
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.ui.input.pointer.pointerInput
@@ -302,6 +305,8 @@ private fun ChromeButton(glyph: String, label: String, onClick: () -> Unit) = Bo
 @Composable
 private fun Chrome(remote: RemoteView, onBack: () -> Unit) {
     var displayMenu by remember { mutableStateOf(false) }
+    var windowPicker by remember { mutableStateOf(false) }
+    if (windowPicker) WindowPicker(remote) { windowPicker = false }
     var sizeMenu by remember { mutableStateOf(false) }
     var textSize by remember { mutableIntStateOf(remote.textSize) }
     // Collapsed to one button that can be dragged; it snaps to the nearest corner
@@ -339,7 +344,10 @@ private fun Chrome(remote: RemoteView, onBack: () -> Unit) {
     }
     Row(Modifier.align(align), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         ChromeButton("‹", "Hosts", onBack)
-        if (remote.displays > 1) Box {
+        if (remote.windowScale != null) {
+            ChromeButton(if (remote.window != 0L) "▣" else "❐", "Windows") { if (remote.askWindows()) windowPicker = true }
+        }
+        if (remote.displays > 1 && remote.window == 0L) Box {
             ChromeButton("⧉", "Display") { displayMenu = true }
             DropdownMenu(displayMenu, { displayMenu = false }) {
                 for (i in 0 until remote.displays) DropdownMenuItem(
@@ -365,6 +373,57 @@ private fun Chrome(remote: RemoteView, onBack: () -> Unit) {
         ChromeButton(if (remote.trackpad) "▭" else "☝", if (remote.trackpad) "Trackpad mode" else "Touch mode") { remote.trackpad = !remote.trackpad }
         ChromeButton("–", "Hide controls") { collapsed = true; prefs.edit().putBoolean("collapsed", true).apply() }
     }
+    }
+}
+
+/**
+ * The host's windows as a grid of thumbnails, like Mission Control. Picking one streams only
+ * that window; "Whole desktop" goes back.
+ */
+@Composable
+private fun WindowPicker(remote: RemoteView, onDismiss: () -> Unit) = androidx.compose.ui.window.Dialog(
+    onDismiss, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
+) {
+    androidx.compose.material3.Surface(Modifier.fillMaxSize().safeDrawingPadding().padding(16.dp), shape = MaterialTheme.shapes.large) {
+        Column(Modifier.padding(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Show a window", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                TextButton(onDismiss) { Text("Close") }
+            }
+            val list = remote.windows
+            if (list == null) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { androidx.compose.material3.CircularProgressIndicator() }
+                return@Column
+            }
+            val items = listOf(RemoteWindow(0, "Whole desktop", "", null)) + list
+            androidx.compose.foundation.lazy.grid.LazyVerticalGrid(
+                androidx.compose.foundation.lazy.grid.GridCells.Adaptive(220.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                items(items.size) { i ->
+                    val w = items[i]
+                    val selected = w.id == remote.window
+                    Column(
+                        Modifier.background(MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.shapes.medium)
+                            .then(if (selected) Modifier.border(3.dp, MaterialTheme.colorScheme.primary, MaterialTheme.shapes.medium) else Modifier)
+                            .clickable(onClickLabel = "Show ${w.app}") { if (!selected) remote.pickWindow(w.id); onDismiss() }
+                            .padding(10.dp),
+                    ) {
+                        Box(Modifier.fillMaxWidth().height(140.dp), contentAlignment = Alignment.Center) {
+                            val thumb = w.thumb
+                            if (thumb != null) androidx.compose.foundation.Image(
+                                thumb.asImageBitmap(), null, Modifier.fillMaxSize(),
+                                contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                            ) else Text(if (w.id == 0L) "🖥" else "▢", fontSize = 48.sp)
+                        }
+                        Text(w.app, style = MaterialTheme.typography.titleSmall, maxLines = 1)
+                        Text(w.title, style = MaterialTheme.typography.bodySmall, maxLines = 1,
+                             color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+        }
     }
 }
 

@@ -23,6 +23,7 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import kotlin.math.abs
@@ -50,6 +51,12 @@ class RemoteView(context: Context, host: Host, private val onAuthFailed: () -> U
     var status by mutableStateOf<String?>("Connecting…")
     var displays by mutableIntStateOf(1)
     var display by mutableIntStateOf(0)
+    /** Set when the host can stream single windows (window mode). */
+    var windowScale by mutableStateOf<Double?>(null)
+    /** The host window streamed, 0: the whole desktop. */
+    var window by mutableLongStateOf(0L)
+    /** The host's windows for the picker, null while asked for. */
+    var windows by mutableStateOf<List<RemoteWindow>?>(null)
     var trackpad by mutableStateOf(true)
     var stickyMods by mutableStateOf(setOf<Int>())
 
@@ -110,21 +117,44 @@ class RemoteView(context: Context, host: Host, private val onAuthFailed: () -> U
 
     // MARK: Session.Listener
 
-    override fun onHello(width: Int, height: Int, stripes: List<Stripe>, resizeScale: Double?, displays: Int, display: Int) {
+    override fun onHello(width: Int, height: Int, stripes: List<Stripe>, resizeScale: Double?, displays: Int, display: Int,
+                         windowScale: Double?, window: Long) {
         this.displays = displays; this.display = display
+        this.windowScale = windowScale
+        val switched = window != this.window
+        if (switched) { zoom = 1f; offX = 0f; offY = 0f }
+        this.window = window
         W = width; H = height
         desk.removeAllViews()
         for (s in stripes) desk.addView(stripeView(s), LayoutParams(s.width, s.height).apply { topMargin = s.y })
         desk.addView(cursorView)
         desk.layoutParams = LayoutParams(W, H)
         this.resizeScale = resizeScale
-        ownSize.putIfAbsent(display, "$width,$height") // first hello: before anyone here resized it
-        lastSz = ""
+        if (window == 0L) ownSize.putIfAbsent(display, "$width,$height") // first hello: before anyone here resized it
+        // A window that can't take the asked size (an app's minimum) would otherwise be
+        // asked again after every hello.
+        if (window == 0L || switched) lastSz = ""
         lastMove = ""
         curX = min(curX, W - 1f); curY = min(curY, H - 1f)
         layoutDesk()
         placeCursor()
         sendResize()
+    }
+
+    override fun onWindows(list: List<RemoteWindow>, current: Long) {
+        windows = list
+    }
+
+    /** Asks for the host's windows (the picker shows them as they arrive). */
+    fun askWindows(): Boolean {
+        windows = null
+        return session.send("wl")
+    }
+
+    /** Streams only window `id` (0: the whole desktop). */
+    fun pickWindow(id: Long) {
+        lastSz = ""
+        session.send("wn,$id")
     }
 
     private fun stripeView(s: Stripe) = TextureView(context).apply {
@@ -185,7 +215,7 @@ class RemoteView(context: Context, host: Host, private val onAuthFailed: () -> U
         followCursor() // a taller desktop above the same keyboard can hide the pointer
         // Debounced: dragging a split-screen divider resizes many times.
         main.removeCallbacks(resizeNow)
-        if (resizeScale != null) main.postDelayed(resizeNow, 250)
+        if (resizeScale != null || window != 0L) main.postDelayed(resizeNow, 250)
     }
 
     private val resizeNow = Runnable { sendResize() }
@@ -198,6 +228,17 @@ class RemoteView(context: Context, host: Host, private val onAuthFailed: () -> U
     private fun sendResize() {
         // Mac displays only offer landscape modes; a portrait size makes the host pick a tiny one.
         // ponytail: portrait keeps the current desktop letterboxed; add rotated modes if the host learns them.
+        val ws = windowScale
+        if (window != 0L && ws != null) {
+            // Window mode: the window takes this view's size, at the chosen text size
+            // ("no change" counts as Large), in any orientation.
+            if (width == 0) return
+            val native = density.toDouble()
+            val scale = listOf(ws, ws, (ws + native) / 2, native)[textSize.coerceIn(0, 3)]
+            val key = "${(width / density * scale).roundToInt()},${(height / density * scale).roundToInt()}"
+            if (key != lastSz && session.send("sz,$key")) lastSz = key
+            return
+        }
         val base = resizeScale ?: return
         if (textSize == 0) {
             // Back to the display's own size, only if we changed it.
