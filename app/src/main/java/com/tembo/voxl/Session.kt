@@ -139,6 +139,8 @@ class Session(private val ctx: Context, val host: Host, private val listener: Li
                     windowScale: Double?, window: Long)
         /** The host's windows, answering `wl`. */
         fun onWindows(list: List<RemoteWindow>, current: Long)
+        /** The host speaker's volume (0-100, null: it has none), answering `vl`/`vs`/`vm`. */
+        fun onVolume(level: Int?, muted: Boolean)
         fun onCursor(image: Bitmap?, hotX: Int, hotY: Int)
         fun onState(text: String?)
         /** The host refused the saved password, which is now forgotten. */
@@ -150,6 +152,8 @@ class Session(private val ctx: Context, val host: Host, private val listener: Li
     @Volatile var connected = false; private set
     /** This connection got its hello (a `close` before it means the host turned us away). */
     @Volatile private var greeted = false
+    /** The host can report and set its speaker volume (`volume` in the hello). */
+    var hasVolume = false; private set
     @Volatile private var stripes: List<Stripe> = emptyList()
     private val pending = ConcurrentHashMap<Int, Int>() // frame id -> parts still to arrive
     private var lastKeyRequest = 0L
@@ -280,6 +284,7 @@ class Session(private val ctx: Context, val host: Host, private val listener: Li
         val j = runCatching { JSONObject(s) }.getOrNull() ?: return
         when (j.optString("t")) {
             "hello" -> {
+                val first = !greeted // the host sends a new hello after every resize
                 greeted = true
                 val w = j.optInt("w"); val h = j.optInt("h")
                 val bands = j.optJSONArray("stripes")
@@ -297,13 +302,22 @@ class Session(private val ctx: Context, val host: Host, private val listener: Li
                 val display = ds?.optLong("selected", 0) ?: 0
                 val windowScale = j.optJSONObject("windows")?.optDouble("scale")?.takeIf { !it.isNaN() }
                 val window = j.optLong("window", 0)
+                val volume = j.optBoolean("volume", false)
                 main.post {
                     old.forEach { it.setSurface(null) }
                     if (sock !== ws) return@post
                     listener.onState(null)
+                    hasVolume = volume
+                    // The host's speaker stays muted while we're connected; the host puts it back after.
+                    if (first && volume) { send("sm"); send("vl") }
                     listener.onHello(w, h, next, scale, displays, display, windowScale, window)
                     sendClipboard() // anything copied on the device while disconnected
                 }
+            }
+            "volume" -> {
+                val level = (j.opt("level") as? Number)?.toInt()?.coerceIn(0, 100)
+                val muted = j.optBoolean("muted", false)
+                post(sock) { listener.onVolume(level, muted) }
             }
             "windows" -> {
                 val a = j.optJSONArray("list")

@@ -121,6 +121,7 @@ class RemoteView(context: Context, host: Host, private val onAuthFailed: () -> U
                          windowScale: Double?, window: Long) {
         this.displays = displays; this.display = display
         this.windowScale = windowScale
+        hasVolume = session.hasVolume
         val switched = window != this.window
         if (switched) { zoom = 1f; offX = 0f; offY = 0f }
         this.window = window
@@ -139,6 +140,15 @@ class RemoteView(context: Context, host: Host, private val onAuthFailed: () -> U
         layoutDesk()
         placeCursor()
         sendResize()
+    }
+
+    /** The host speaker's volume (null: unknown or none) and mute, from `vl`. */
+    var volume by mutableStateOf<Int?>(null)
+    var muted by mutableStateOf(false)
+    var hasVolume by mutableStateOf(false)
+
+    override fun onVolume(level: Int?, muted: Boolean) {
+        volume = level; this.muted = muted
     }
 
     override fun onWindows(list: List<RemoteWindow>, current: Long) {

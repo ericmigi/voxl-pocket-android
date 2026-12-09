@@ -24,6 +24,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.border
 import androidx.compose.ui.graphics.asImageBitmap
@@ -46,6 +47,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ListItem
+import androidx.compose.material3.Slider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -308,6 +310,7 @@ private fun Chrome(remote: RemoteView, onBack: () -> Unit) {
     var windowPicker by remember { mutableStateOf(false) }
     if (windowPicker) WindowPicker(remote) { windowPicker = false }
     var sizeMenu by remember { mutableStateOf(false) }
+    var volumeMenu by remember { mutableStateOf(false) }
     var textSize by remember { mutableIntStateOf(remote.textSize) }
     // Collapsed to one button that can be dragged; it snaps to the nearest corner
     // (0 top left, 1 top right, 2 bottom left, 3 bottom right). Both are remembered.
@@ -342,7 +345,8 @@ private fun Chrome(remote: RemoteView, onBack: () -> Unit) {
         }
         return@Box
     }
-    Row(Modifier.align(align), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+    // Scrolls when every button is shown on a narrow screen.
+    Row(Modifier.align(align).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         ChromeButton("‹", "Hosts", onBack)
         if (remote.windowScale != null) {
             ChromeButton(if (remote.window != 0L) "▣" else "❐", "Windows") { if (remote.askWindows()) windowPicker = true }
@@ -354,6 +358,32 @@ private fun Chrome(remote: RemoteView, onBack: () -> Unit) {
                     text = { Text((if (d.id == remote.display) "✓ " else "") + d.name) },
                     onClick = { displayMenu = false; if (d.id != remote.display) remote.session.send("ds,${d.id}") },
                 )
+            }
+        }
+        if (remote.hasVolume) Box {
+            ChromeButton(if (remote.muted || remote.volume == 0) "🔇" else "🔊", "Host volume") {
+                if (remote.session.send("vl")) volumeMenu = true
+            }
+            DropdownMenu(volumeMenu, { volumeMenu = false }) {
+                // Follows the finger; one request when it lifts.
+                var drag by remember { mutableStateOf<Float?>(null) }
+                Row(Modifier.width(300.dp).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    TextButton({ remote.session.send("vm,${if (remote.muted) 0 else 1}") }, enabled = remote.volume != null) {
+                        Text(if (remote.muted) "🔇" else "🔊", fontSize = 20.sp)
+                    }
+                    Slider(
+                        value = drag ?: (remote.volume ?: 0).toFloat(),
+                        onValueChange = { drag = it },
+                        onValueChangeFinished = {
+                            // Shown at once; the host's answer corrects it.
+                            drag?.let { val v = it.roundToInt(); if (remote.session.send("vs,$v")) remote.volume = v }
+                            drag = null
+                        },
+                        valueRange = 0f..100f,
+                        enabled = remote.volume != null,
+                        modifier = Modifier.weight(1f).semantics { contentDescription = "Host volume" },
+                    )
+                }
             }
         }
         // How much of the Mac fits: Mac points as big as dp (large text) up to one Mac pixel
