@@ -122,6 +122,7 @@ class RemoteView(context: Context, host: Host, private val onAuthFailed: () -> U
         this.displays = displays; this.display = display
         this.windowScale = windowScale
         hasVolume = session.hasVolume
+        hasOverview = session.hasOverview
         val switched = window != this.window
         if (switched) { zoom = 1f; offX = 0f; offY = 0f }
         this.window = window
@@ -146,6 +147,7 @@ class RemoteView(context: Context, host: Host, private val onAuthFailed: () -> U
     var volume by mutableStateOf<Int?>(null)
     var muted by mutableStateOf(false)
     var hasVolume by mutableStateOf(false)
+    var hasOverview by mutableStateOf(false)
 
     override fun onVolume(level: Int?, muted: Boolean) {
         volume = level; this.muted = muted
@@ -153,6 +155,15 @@ class RemoteView(context: Context, host: Host, private val onAuthFailed: () -> U
 
     override fun onWindows(list: List<RemoteWindow>, current: Long) {
         windows = list
+    }
+
+    /**
+     * Mission Control covers the whole display, so a streamed window goes back to the
+     * desktop first. Again closes it.
+     */
+    fun showOverview() {
+        if (window != 0L) pickWindow(0)
+        session.send("mc")
     }
 
     /** Asks for the host's windows (the picker shows them as they arrive). */

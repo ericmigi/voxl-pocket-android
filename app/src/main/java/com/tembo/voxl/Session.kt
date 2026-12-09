@@ -154,6 +154,8 @@ class Session(private val ctx: Context, val host: Host, private val listener: Li
     @Volatile private var greeted = false
     /** The host can report and set its speaker volume (`volume` in the hello). */
     var hasVolume = false; private set
+    /** The host can show Mission Control (`overview` in the hello). */
+    var hasOverview = false; private set
     @Volatile private var stripes: List<Stripe> = emptyList()
     private val pending = ConcurrentHashMap<Int, Int>() // frame id -> parts still to arrive
     private var lastKeyRequest = 0L
@@ -303,11 +305,13 @@ class Session(private val ctx: Context, val host: Host, private val listener: Li
                 val windowScale = j.optJSONObject("windows")?.optDouble("scale")?.takeIf { !it.isNaN() }
                 val window = j.optLong("window", 0)
                 val volume = j.optBoolean("volume", false)
+                val overview = j.optBoolean("overview", false)
                 main.post {
                     old.forEach { it.setSurface(null) }
                     if (sock !== ws) return@post
                     listener.onState(null)
                     hasVolume = volume
+                    hasOverview = overview
                     // The host's speaker stays muted while we're connected; the host puts it back after.
                     if (first && volume) { send("sm"); send("vl") }
                     listener.onHello(w, h, next, scale, displays, display, windowScale, window)

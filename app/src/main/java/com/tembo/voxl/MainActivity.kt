@@ -348,6 +348,7 @@ private fun Chrome(remote: RemoteView, onBack: () -> Unit) {
     // Scrolls when every button is shown on a narrow screen.
     Row(Modifier.align(align).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         ChromeButton("‹", "Hosts", onBack)
+        if (remote.hasOverview) ChromeButton("▦", "Mission Control") { remote.showOverview() }
         if (remote.windowScale != null) {
             ChromeButton(if (remote.window != 0L) "▣" else "❐", "Windows") { if (remote.askWindows()) windowPicker = true }
         }
